@@ -9,6 +9,8 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import resource
+import signal
 import struct
 import subprocess
 import tempfile
@@ -326,6 +328,34 @@ class WrapperNames(unittest.TestCase):
                 self.overrides.write_text(f'[Environment]\n{line}\nKEEP=1\n')
                 self.run_wrapper('disable')
                 self.assertEqual(self.overrides.read_text(), '[Environment]\nKEEP=1\n')
+
+    def test_disable_keeps_the_link_and_mode_of_the_overrides(self):
+        self.deploy('aurora_icd.aarch64.json')
+        target = self.root / 'admin-overrides'
+        target.write_text(f'[Environment]\n{vk_line("aurora_icd.aarch64.json")}\nKEEP=1\n')
+        target.chmod(0o640)
+        self.overrides.unlink(missing_ok=True)
+        self.overrides.symlink_to(target)
+        self.run_wrapper('disable')
+        self.assertTrue(self.overrides.is_symlink())
+        self.assertEqual(target.read_text(), '[Environment]\nKEEP=1\n')
+        self.assertEqual(target.stat().st_mode & 0o777, 0o640)
+
+    def test_disable_keeps_the_overrides_when_the_disk_is_full(self):
+        self.deploy('aurora_icd.aarch64.json')
+        content = f'[Environment]\n{vk_line("aurora_icd.aarch64.json")}\nKEEP=1\n'
+        self.overrides.write_text(content)
+        before = sorted(self.root.iterdir())
+
+        def no_space():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (0, resource.RLIM_INFINITY))
+
+        result = subprocess.run(['bash', str(WRAPPER), 'disable'], env=self.env, preexec_fn=no_space,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(self.overrides.read_text(), content)
+        self.assertEqual(sorted(self.root.iterdir()), before)
 
 
 if __name__ == '__main__':

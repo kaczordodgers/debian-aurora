@@ -150,14 +150,23 @@ disable() {
   refs=$(installed_refs) || return 1
   remotes=$(remote_names) || return 1
   if [ -f "$overrides" ]; then
-    local line
-    for line in "$env_vk_new" "$env_vk_new_unmasked" "$env_vk_old" "$env_egl" "$env_dri" "$old_dri" "$env_ld"; do
-      grep -vxF "$line" "$overrides" > "$overrides.tmp" || true
-      cat "$overrides.tmp" > "$overrides"
-      rm -f "$overrides.tmp"
-    done
+    # Work on a copy beside the file (a link stays a link) and rename it: a
+    # full disk must not cost an administrator the other settings in it.
+    local file tmp
+    file=$(readlink -f "$overrides") && tmp=$(mktemp "$file.XXXXXX") || return 1
+    grep -vxF -e "$env_vk_new" -e "$env_vk_new_unmasked" -e "$env_vk_old" -e "$env_egl" \
+      -e "$env_dri" -e "$old_dri" -e "$env_ld" "$file" > "$tmp"
+    if [ $? -gt 1 ] || ! cp --attributes-only --preserve=mode,ownership "$file" "$tmp"; then
+      rm -f "$tmp"
+      return 1
+    fi
     # Drop the file if nothing but empty groups is left in it.
-    grep -qvE '^(\[.*\]|[[:space:]]*)$' "$overrides" || rm -f "$overrides"
+    grep -qvE '^(\[.*\]|[[:space:]]*)$' "$tmp"
+    case $? in
+      0) mv -f "$tmp" "$file" ;;
+      1) rm -f "$tmp" "$overrides" ;;
+      *) false ;;
+    esac || { rm -f "$tmp"; return 1; }
   fi
   for ref in $refs; do
     # A ref that was never pinned has no pattern to remove; that is fine.
