@@ -198,6 +198,17 @@ class DebianLayout(unittest.TestCase):
         self.apply()
         self.assertTrue(self.target.read_bytes().startswith(b'AURA' + blob))
 
+    def test_a_release_wins_over_its_release_candidates(self):
+        self.install_aurora_dropin()
+        self.kernel('7.3.0-aurora10', 4)
+        self.kernel('7.4.0-rc2-aurora1', 5)
+        candidate = self.kernel('7.4.0-rc10-aurora1', 6).read_bytes()
+        self.apply()
+        self.assertTrue(self.target.read_bytes().startswith(b'AURA' + candidate))
+        release = self.kernel('7.4.0-aurora1', 7).read_bytes()
+        self.apply()
+        self.assertTrue(self.target.read_bytes().startswith(b'AURA' + release))
+
     def test_a_kernel_without_its_initrd_is_not_promoted(self):
         # dpkg configures update-aura before a new kernel's dracut run, which
         # can also fail; that kernel could not reach the root disk.
@@ -213,8 +224,11 @@ class DebianLayout(unittest.TestCase):
 
     def test_dropin_picks_the_kernel_stage2_picks(self):
         names = ['7.3.8+deb14-asahi', '7.3.0-10-aurora', '7.3.0-aurora2', '7.3.0-aurora10', '7.3.0-aurora11.old']
+        candidates = ['7.4.0-rc2-aurora1', '7.4.0-rc10-aurora1']
         for present, without_initrd, wanted in (
                 (names, (), '7.3.0-aurora10'), (names[:2], (), '7.3.0-10-aurora'), (names[:1], (), None),
+                (names + candidates, (), '7.4.0-rc10-aurora1'),
+                (names + candidates + ['7.4.0-aurora1'], (), '7.4.0-aurora1'),
                 (names, ('7.3.0-aurora10',), '7.3.0-aurora2'),
                 (names[:2], ('7.3.0-10-aurora',), None)):
             with tempfile.TemporaryDirectory() as directory:
@@ -230,8 +244,10 @@ class DebianLayout(unittest.TestCase):
     def test_a_kept_older_dropin_promotes_only_the_older_names(self):
         # dpkg keeps a conffile the admin chose to keep; GRUB then runs the old text.
         shipped = (PACKAGE / '49-aurora-kernel-first.cfg').read_text()
-        without_check = ''.join(line for line in shipped.splitlines(True) if '|| continue' not in line)
-        self.assertNotEqual(without_check, shipped)
+        pre_rc = shipped.replace(" | sed 's/-rc/~rc/' | LC_ALL=C sort -V | sed 's/~rc/-rc/'", ' | sort -V')
+        self.assertNotEqual(pre_rc, shipped)
+        without_check = ''.join(line for line in pre_rc.splitlines(True) if '|| continue' not in line)
+        self.assertNotEqual(without_check, pre_rc)
         old = without_check.replace("-aurora* 2>/dev/null | grep -E -e '-aurora[0-9]*$'", '-aurora 2>/dev/null')
         self.assertNotEqual(old, without_check)
         self.put('/etc/default/grub.d/49-aurora-kernel-first.cfg', old.encode())
@@ -246,6 +262,13 @@ class DebianLayout(unittest.TestCase):
         newer = self.kernel('7.4.0-aurora1', 7, initrd=False).read_bytes()
         self.apply()
         self.assertTrue(self.target.read_bytes().startswith(b'AURA' + newer))
+
+        # The drop-in of 20261023-18..21 requires an initrd and sorts -rc after its release.
+        self.put('/etc/default/grub.d/49-aurora-kernel-first.cfg', pre_rc.encode())
+        self.put('/boot/initrd.img-7.4.0-aurora1', b'initrd')
+        rc_blob = self.kernel('7.4.0-rc1-aurora1', 8).read_bytes()
+        self.apply()
+        self.assertTrue(self.target.read_bytes().startswith(b'AURA' + rc_blob))
 
     def assert_renamed_image_durable(self, run):
         """The rename over the live image keeps the old file open, then syncs the directory and the new file."""

@@ -36,6 +36,11 @@ Refused = bootchain.Refused
 # The shared refusal names Fedora's command and its /boot/dtb link.
 _DNF = re.compile(r"`sudo dnf remove ((?:'[^']*'(?: |(?=`)))+)`")
 _GRUB_DROPIN_NAME = '49-aurora-kernel-first.cfg'
+_AURORA_LOOP_RC = (
+    "for aurora_kernel in $(ls -1 /boot/vmlinuz-*-aurora* 2>/dev/null | grep -E -e '-aurora[0-9]*$'"
+    " | sed 's/-rc/~rc/' | LC_ALL=C sort -V | sed 's/~rc/-rc/'); do")
+# The drop-in before update-aura 20261023-22. It is a conffile, so a system may
+# keep it, and it sorts -rc after its release.
 _AURORA_LOOP = (
     "for aurora_kernel in $(ls -1 /boot/vmlinuz-*-aurora* 2>/dev/null | grep -E -e '-aurora[0-9]*$' | sort -V); do")
 # The drop-in before update-aura 20261023-17. It is a conffile, so a system may
@@ -43,11 +48,12 @@ _AURORA_LOOP = (
 _AURORA_LOOP_OLD = 'for aurora_kernel in $(ls -1 /boot/vmlinuz-*-aurora 2>/dev/null | sort -V); do'
 # Added in 20261023-18. An older drop-in promotes a kernel without its initrd too.
 _AURORA_INITRD = '[ -e "/boot/initrd.img-${aurora_kernel#/boot/vmlinuz-}" ] || continue'
-# Each shipped drop-in: (loop, check in it) -> (kernel names it promotes, needs the initrd).
+# Each shipped drop-in: (loop, check in it) -> (kernel names it promotes, needs the initrd, rc before release).
 _AURORA_DROPINS = {
-    (_AURORA_LOOP, _AURORA_INITRD): (re.compile(r'-aurora[0-9]*$'), True),
-    (_AURORA_LOOP,): (re.compile(r'-aurora[0-9]*$'), False),
-    (_AURORA_LOOP_OLD,): (re.compile(r'-aurora$'), False),
+    (_AURORA_LOOP_RC, _AURORA_INITRD): (re.compile(r'-aurora[0-9]*$'), True, True),
+    (_AURORA_LOOP, _AURORA_INITRD): (re.compile(r'-aurora[0-9]*$'), True, False),
+    (_AURORA_LOOP,): (re.compile(r'-aurora[0-9]*$'), False, False),
+    (_AURORA_LOOP_OLD,): (re.compile(r'-aurora$'), False, False),
 }
 _AURORA_DROPIN_START = ('if [ -z "${GRUB_TOP_LEVEL-}" ]; then',)
 _AURORA_DROPIN_END = (
@@ -62,6 +68,18 @@ _SHELL_ASSIGN = re.compile(
 _SHELL_UNSET = re.compile(r'^\s*unset\s+(.+?)(?:\s*(?:#.*)?)?$')
 _DYNAMIC_TOP_LEVEL = re.compile(r'(?:^|[\s;|&])GRUB_TOP_LEVEL=')
 _CONTROL_FLOW = re.compile(r'^(?:if|elif|else|for|while|until|case)\b')
+
+
+def _newest_aurora(names, rc_before_release=True):
+    """The kernel the drop-in promotes: the last one in its `sort -V`.
+
+    With the current drop-in, `~` sorts before everything, so 7.5.0-rc1-aurora1
+    is older than 7.5.0-aurora1.
+    """
+    keys = {name.replace('-rc', '~rc', 1) if rc_before_release else name: name for name in names}
+    return keys[subprocess.run(['sort', '-V'], input='\n'.join(keys), check=True, text=True,
+                               stdout=subprocess.PIPE, env={**os.environ, 'LC_ALL': 'C'}
+                               ).stdout.splitlines()[-1]]
 
 
 def _shipped_aurora_dropin(path):
@@ -206,14 +224,12 @@ class DebianUpdate(bootchain.Update):
         menu = [(version, version, '') for version in order]
         _, top_level = self._grub_config()
         if isinstance(top_level, tuple):
-            names, needs_initrd = top_level
+            names, needs_initrd, rc_before_release = top_level
             aurora = {entry[1]: entry for entry in menu if names.search(entry[1])
                       and (not needs_initrd or self.path(f'/boot/initrd.img-{entry[1]}').exists())}
             if aurora:
                 # The drop-in's own order: grub_vercmp puts 7.3.0-10-aurora after 7.3.0-aurora1.
-                newest = aurora[subprocess.run(['sort', '-V'], input='\n'.join(aurora), check=True, text=True,
-                                               stdout=subprocess.PIPE, env={**os.environ, 'LC_ALL': 'C'}
-                                               ).stdout.splitlines()[-1]]
+                newest = aurora[_newest_aurora(aurora, rc_before_release)]
                 menu.remove(newest)
                 menu.insert(0, newest)
         elif top_level:
