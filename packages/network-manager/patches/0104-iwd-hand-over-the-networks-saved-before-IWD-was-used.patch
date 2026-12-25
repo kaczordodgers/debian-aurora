@@ -1,0 +1,113 @@
+From: kaczordodgers <336236323+kaczordodgers@users.noreply.github.com>
+Subject: [PATCH] iwd: hand over the networks saved before IWD was used
+
+NetworkManager writes an IWD profile for a connection only when the
+connection is added or changed while IWD's state directory is known. That
+directory comes from IWD's Daemon.GetInfo(), so connections loaded at startup
+are never mirrored. After a change from wpa_supplicant to IWD, IWD knows none
+of the saved networks and asks for the PSK. For a connection that has been
+used before, nm_device_iwd_agent_query() then requests a new PSK from the
+user instead of passing on the saved one.
+
+Mirror the existing connections as well once GetInfo() has answered, with the
+same rules as for a new connection: an existing profile is never replaced, and
+connections limited to some users are left out. Also leave out connections
+that were tried and never worked. Keep the time of the last connection as the
+profile's mtime, which IWD uses to prefer recent networks.
+
+Write the profile with iwd_config_write(), so that it is created with mode
+0600 and not with the umask's.
+
+Signed-off-by: kaczordodgers <336236323+kaczordodgers@users.noreply.github.com>
+---
+diff --git a/src/core/devices/wifi/nm-iwd-manager.c b/src/core/devices/wifi/nm-iwd-manager.c
+index bb2e056..45ce432 100644
+--- a/src/core/devices/wifi/nm-iwd-manager.c
++++ b/src/core/devices/wifi/nm-iwd-manager.c
+@@ -1438,9 +1438,10 @@ try_delete_file:
+ }
+ 
+ static void
+-connection_added(NMSettings *settings, NMSettingsConnection *sett_conn, gpointer user_data)
++mirror_new_connection(NMIwdManager          *self,
++                      NMSettingsConnection  *sett_conn,
++                      const struct timespec *mtime)
+ {
+-    NMIwdManager                   *self   = user_data;
+     NMConnection                   *conn   = nm_settings_connection_get_connection(sett_conn);
+     NMSettingConnection            *s_conn = nm_connection_get_setting_connection(conn);
+     const char                     *iwd_dir;
+@@ -1495,7 +1496,7 @@ connection_added(NMSettings *settings, NMSettingsConnection *sett_conn, gpointer
+         return;
+     }
+ 
+-    if (!g_key_file_save_to_file(iwd_config, full_path, &error)) {
++    if (!iwd_config_write(iwd_config, full_path, mtime, &error)) {
+         _LOGD("New Wi-Fi connection %s not mirrored as IWD profile: save error: %s",
+               nm_settings_connection_get_id(sett_conn),
+               error->message);
+@@ -1513,6 +1514,55 @@ connection_added(NMSettings *settings, NMSettingsConnection *sett_conn, gpointer
+     }
+ }
+ 
++static void
++connection_added(NMSettings *settings, NMSettingsConnection *sett_conn, gpointer user_data)
++{
++    const struct timespec now = {.tv_nsec = UTIME_NOW};
++
++    mirror_new_connection(user_data, sett_conn, &now);
++}
++
++/* Connections saved before IWD's state directory was known, for example while
++ * the wpa_supplicant backend was in use, had no connection_added() that could
++ * mirror them.  IWD doesn't know these networks and nm_device_iwd_agent_query()
++ * doesn't hand it the PSK of a connection that has been used before, so without
++ * a profile the user would have to type every saved PSK again.
++ */
++static void
++mirror_existing_connections(NMIwdManager *self)
++{
++    NMIwdManagerPrivate           *priv        = NM_IWD_MANAGER_GET_PRIVATE(self);
++    gs_free NMSettingsConnection **connections = NULL;
++    guint                          i;
++
++    /* An existing profile is never replaced, so of several connections for one
++     * network the most recently used has to come first.
++     */
++    connections = nm_settings_get_connections_clone(priv->settings,
++                                                    NULL,
++                                                    NULL,
++                                                    NULL,
++                                                    nm_settings_connection_cmp_timestamp_p_with_data,
++                                                    NULL);
++
++    for (i = 0; connections[i]; i++) {
++        /* IWD takes the mtime as the time of the last connection and prefers
++         * recent networks.  As in sett_conn_changed(), 1 means never.
++         */
++        struct timespec mtime = {.tv_sec = 1};
++        guint64         timestamp;
++
++        if (nm_settings_connection_get_timestamp(connections[i], &timestamp)) {
++            /* Tried but never successful, the PSK may well be wrong. */
++            if (timestamp == 0)
++                continue;
++            mtime.tv_sec = timestamp;
++        }
++
++        mirror_new_connection(self, connections[i], &mtime);
++    }
++}
++
+ static gboolean
+ _om_has_name_owner(GDBusObjectManager *object_manager)
+ {
+@@ -1770,6 +1820,8 @@ next:
+ 
+     g_variant_iter_free(properties_iter);
+ 
++    mirror_existing_connections(self);
++
+     /* Register the netconfig agent only once we know netconfig is enabled */
+     if (nm_iwd_manager_get_netconfig_enabled(self) && priv->netconfig_agent_id)
+         register_agent(self, "RegisterNetworkConfigurationAgent");

@@ -4,7 +4,7 @@ Debian testing (forky) at snapshot `20261221T143900Z`.
 
 | alarm-aurora | Debian source | Kind | Version | Status |
 | --- | --- | --- | --- | --- |
-| networkmanager-aurora | network-manager | rebuild | 1.58.1-1+b1+aurora2 | built (emulated, nocheck) |
+| networkmanager-aurora | network-manager | rebuild | 1.58.1-1+b1+aurora3 | built (emulated, nocheck) |
 | iwd-aurora | iwd | rebuild | 3.12-2+aurora1 | built (cross) |
 | udisks2 | udisks2 | debian | 2.12.1-1 | debian (upstream f032f09cc760) |
 | docker | docker.io | rebuild | 28.5.2+dfsg4-5+aurora1 | built (emulated, nocheck) |
@@ -35,6 +35,9 @@ to save emulation time; the native CI build runs the test suites.
   (CVE-2026-132787) and
   `0003-dhcp-fix-use-after-free-after-repeated-DHCPv6-leases-with-DAD-pending.patch`
   (CVE-2026-135229).
+- Aurora's own: `0104-iwd-hand-over-the-networks-saved-before-IWD-was-used.patch`.
+  Without it, changing to `network-manager-iwd` asks for every saved Wi-Fi
+  password again (#414). `tests/nm-iwd-saved-networks-vm.sh` tests it in a VM.
 - Not carried: alarm-aurora's `0001-libnm-glib-aux-rename-_s1-variable-to-avoid-shadowing.patch`
   (Arch's GLib 2.89 test fix); Debian 1.58.1-1 already has the same fix as
   `Fix-test-suite-failure-with-glib-2.89.patch`.
@@ -46,7 +49,7 @@ to save emulation time; the native CI build runs the test suites.
   gobject-introspection for the host architecture beside the build
   architecture's meson, which apt cannot resolve in a cross build root. Built
   emulated in 15 minutes with nocheck.
-- Version: `1.58.1-1+b1+aurora2` sorts above Debian testing's arm64 binNMU `1.58.1-1+b1`.
+- Version: `1.58.1-1+b1+aurora3` sorts above Debian testing's arm64 binNMU `1.58.1-1+b1`.
 
 ### iwd (iwd-aurora)
 

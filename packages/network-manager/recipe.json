@@ -1,12 +1,12 @@
 {
   "source": "network-manager",
-  "version": "1.58.1-1+b1+aurora2",
+  "version": "1.58.1-1+b1+aurora3",
   "kind": "rebuild",
   "debian": {
     "source": "network-manager",
     "version": "1.58.1-1"
   },
-  "changes": "Keep +b1 in the version so Aurora's build sorts above Debian testing's 1.58.1-1+b1 binNMU.\nFix a crash of the internal DHCPv4 client on a malformed OFFER or ACK (CVE-2026-132787; upstream aa781b388f76).\nFix a use-after-free after repeated DHCPv6 leases while duplicate address detection is pending (CVE-2026-135229; upstream 77b4c0168a9f).\nKeep a Wake-on-LAN/WLAN device that is still activated after wake instead of taking it down and reconnecting it (the same patch as alarm-aurora and fedora-aurora).",
+  "changes": "Keep +b1 in the version so Aurora's build sorts above Debian testing's 1.58.1-1+b1 binNMU.\nFix a crash of the internal DHCPv4 client on a malformed OFFER or ACK (CVE-2026-132787; upstream aa781b388f76).\nFix a use-after-free after repeated DHCPv6 leases while duplicate address detection is pending (CVE-2026-135229; upstream 77b4c0168a9f).\nKeep a Wake-on-LAN/WLAN device that is still activated after wake instead of taking it down and reconnecting it (the same patch as alarm-aurora and fedora-aurora).\nHand the saved Wi-Fi networks to iwd when it starts, so that changing from wpa_supplicant to iwd does not ask for their passwords again.",
   "alarm": [
     "networkmanager-aurora"
   ],
