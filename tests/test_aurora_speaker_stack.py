@@ -1,3 +1,4 @@
+import errno
 import importlib.machinery
 import importlib.util
 import io
@@ -271,6 +272,93 @@ class SpeakerStackTests(unittest.TestCase):
             unmask_mock.call_args_list[-1].args[0],
             self.mod.SGV2_SYSTEM_UNITS + ("aurora-speaker-upgrade.service",),
         )
+
+    def _select_with_failed_dropin(self, failure, *flags, prior=None):
+        """Select speakersafetyd on a running system; writing the drop-in fails."""
+        if prior:
+            self.mod.write_selection(prior, self.cfg)
+        self.commands = []
+
+        def fake_run(cmd, check=False, env=None):
+            self.commands.append(cmd)
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with mock.patch("os.geteuid", return_value=0), \
+             mock.patch.object(self.mod, "kernel_supports_stack", return_value=True), \
+             mock.patch.object(self.mod, "install_speakersafetyd"), \
+             mock.patch.object(self.mod, "find_provision_helper", return_value=None), \
+             mock.patch.object(self.mod, "switch_kernel_interlock", return_value=True) as self.interlock, \
+             mock.patch.object(self.mod, "systemd_running", return_value=True), \
+             mock.patch("shutil.which", return_value="/usr/bin/systemctl"), \
+             mock.patch.object(self.mod, "run_cmd", side_effect=fake_run), \
+             mock.patch.object(self.mod, "install_speakersafetyd_dropin", side_effect=failure), \
+             mock.patch.object(self.mod, "remove_speakersafetyd_dropin"):
+            return self.mod.main([
+                "--config", str(self.cfg), "--distro", "debian", "select", "speakersafetyd", *flags,
+            ])
+
+    def _assert_v2_restored(self):
+        self.assertEqual(self.mod.read_selection(self.cfg)[0], "sgv2")
+        self.assertEqual(self.interlock.call_args_list[-1], mock.call("sgv2"))
+        unit = "speakerguardd-v2.service"
+        self.assertLess(self.commands.index(["systemctl", "mask", unit]),
+                        self.commands.index(["systemctl", "unmask", unit]))
+        self.assertIn(["systemctl", "mask", "speakersafetyd.service"], self.commands)
+        self.assertEqual(self.commands[-1], ["systemctl", "restart", unit])
+
+    def test_failed_write_during_the_switch_restores_v2(self):
+        self.assertEqual(self._select_with_failed_dropin(OSError(errno.ENOSPC, "No space left on device")), 1)
+        self._assert_v2_restored()
+
+    def test_ctrl_c_during_the_switch_restores_v2(self):
+        with self.assertRaises(KeyboardInterrupt):
+            self._select_with_failed_dropin(KeyboardInterrupt)
+        self._assert_v2_restored()
+
+    def test_rollback_on_a_full_disk_never_leaves_speakersafetyd_selected(self):
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with mock.patch.object(self.mod, "restore_file", side_effect=full):
+            self.assertEqual(self._select_with_failed_dropin(full, prior="sgv2"), 1)
+        self._assert_v2_restored()
+
+    def test_failed_write_with_no_switch_leaves_the_running_services_alone(self):
+        self.assertEqual(self._select_with_failed_dropin(OSError(errno.ENOSPC, "full"), "--no-switch"), 1)
+        self.assertEqual(self.mod.read_selection(self.cfg)[0], "sgv2")
+        self.assertIn(["systemctl", "--no-reload", "unmask", "speakerguardd-v2.service"], self.commands)
+        self.assertEqual([c for c in self.commands if "--no-reload" not in c], [])
+        self.interlock.assert_not_called()
+
+    def test_failed_write_keeps_an_earlier_choice_of_speakersafetyd(self):
+        self.assertEqual(
+            self._select_with_failed_dropin(OSError(errno.ENOSPC, "full"), prior="speakersafetyd"), 1)
+        self.assertEqual(self.mod.read_selection(self.cfg), ("speakersafetyd", True))
+        self.assertNotIn(["systemctl", "stop", "speakersafetyd.service"], self.commands)
+        self.assertNotIn(["systemctl", "restart", "speakerguardd-v2.service"], self.commands)
+
+    def test_restart_failure_with_an_unreadable_interlock_still_starts_v2(self):
+        def interlock(target):
+            if target == "sgv2":
+                raise RuntimeError("amixer failed")
+            return True
+
+        def fake_run(cmd, check=False, env=None):
+            self.commands.append(cmd)
+            return mock.Mock(returncode=int(cmd[-2:] == ["restart", "speakersafetyd.service"]), stdout="", stderr="")
+
+        self.commands = []
+        with mock.patch("os.geteuid", return_value=0), \
+             mock.patch.object(self.mod, "kernel_supports_stack", return_value=True), \
+             mock.patch.object(self.mod, "find_provision_helper", return_value=None), \
+             mock.patch.object(self.mod, "switch_kernel_interlock", side_effect=interlock), \
+             mock.patch.object(self.mod, "systemd_running", return_value=True), \
+             mock.patch("shutil.which", return_value="/usr/bin/systemctl"), \
+             mock.patch.object(self.mod, "run_cmd", side_effect=fake_run), \
+             mock.patch.object(self.mod, "install_speakersafetyd_dropin"), \
+             mock.patch.object(self.mod, "remove_speakersafetyd_dropin"):
+            rc = self.mod.main(["--config", str(self.cfg), "--distro", "debian",
+                                "select", "speakersafetyd", "--no-install"])
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.commands[-1], ["systemctl", "restart", "speakerguardd-v2.service"])
 
     def test_migrate_default_masks_legacy_removes_dropin_and_unmasks_v2(self):
         etc_sd = self.root / "etc/systemd/system"

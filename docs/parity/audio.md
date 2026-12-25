@@ -150,7 +150,8 @@ cut from a full install of the same source with alarm-aurora's
 `0002-legacy-speakers-restore-plan-a-boards.patch` by `gen-legacy-speakers.py`.
 The build fails if aurora-audio has a speaker graph, a speaker FIR, a raw
 speaker rule or the volume lock, or if the two packages share a file.
-aurora-speaker-stack is alarm-aurora's, with an apt branch. Deviations:
+aurora-speaker-stack is alarm-aurora's, with an apt branch, and goes back to
+speakerguardd v2 when a failed write or Ctrl-C cuts the switch short. Deviations:
 
 - Not carried: `90-aurora-audio.conf` (mkinitcpio `MODULES+=(snd-seq)`) and
   its pacman hook. fedora-aurora carries snd-seq in the initramfs because

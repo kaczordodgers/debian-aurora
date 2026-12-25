@@ -37,8 +37,9 @@ installs a root \fBExecStartPre\fR drop-in
 (\fI/etc/systemd/system/speakersafetyd.service.d/50-aurora-speaker-stack.conf\fR)
 that arms the per-bind \fBSpeaker Protection Interface\fR control on every boot,
 and starts \fBspeakersafetyd.service\fR. If package installation, interlock
-hand-over, or service startup fails, the previous \fBsgv2\fR configuration is
-preserved or restored and the command exits non-zero.
+hand-over, writing a file, or service startup fails, or Ctrl-C ends the switch,
+the previous \fBsgv2\fR configuration is preserved or restored and the command
+exits non-zero.
 .PP
 \fBspeakersafetyd\fR protects the amplifiers only; the speaker voicing and the
 raw speaker volume lock come from the Asahi speaker DSP graph in WirePlumber,

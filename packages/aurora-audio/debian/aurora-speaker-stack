@@ -1112,20 +1112,29 @@ def _rollback_speakersafetyd_selection(
     prior_config: bytes | None,
     root: Path | None,
     helper: str | None = None,
+    defer: bool = False,
 ) -> None:
     """Restore previous config and v2 units after a failed speakersafetyd switch."""
     remove_speakersafetyd_dropin(root=root)
     disable_legacy_dsp(root=root)
-    restore_file(config_path, prior_config)
-    mask_units(LEGACY_UNITS, root=root)
+    try:
+        restore_file(config_path, prior_config)
+    except OSError:
+        # A full disk takes no new file. Without one the default, sgv2, applies.
+        config_path.unlink(missing_ok=True)
+    mask_units(LEGACY_UNITS, root=root, defer=defer)
     unmask_and_preset_units(
         SGV2_SYSTEM_UNITS + ("aurora-speaker-upgrade.service",),
         SGV2_PRESET_UNITS,
-        root=root,
+        root=root, defer=defer,
     )
-    if root is None and systemd_running() and shutil.which("systemctl"):
+    if not defer and root is None and systemd_running() and shutil.which("systemctl"):
         run_cmd(["systemctl", "daemon-reload"])
-        switch_kernel_interlock("sgv2")
+        try:
+            switch_kernel_interlock("sgv2")
+        except RuntimeError as exc:
+            # speakerguardd-v2.service selects its interface itself when it starts.
+            say(f"warning: {exc}")
         if helper:
             run_cmd([helper, "activate", "--graph-unit", "speakerguardd-v2-graph.service"])
         run_cmd(["systemctl", "restart", "speakerguardd-v2.service"])
@@ -1197,6 +1206,7 @@ def cmd_select(args: argparse.Namespace) -> int:
                 return 1
 
         prior_config = config_path.read_bytes() if config_path.is_file() else None
+        reselect = re.search(rb"(?m)^\s*stack\s*=\s*speakersafetyd\s*$", prior_config or b"")
         helper = None if (args.no_switch or root is not None) else find_provision_helper()
         session_stopped = False
         if helper and systemd_running():
@@ -1262,6 +1272,19 @@ def cmd_select(args: argparse.Namespace) -> int:
                     run_cmd(
                         ["udevadm", "trigger", "--subsystem-match=sound", "--action=change"]
                     )
+        except BaseException:
+            # A failed write or Ctrl-C. When speakersafetyd was selected before,
+            # it still is: leave the user's choice alone.
+            if not reselect:
+                say("error: the switch did not finish; restoring speakerguardd v2")
+                _rollback_speakersafetyd_selection(
+                    config_path=config_path,
+                    prior_config=prior_config,
+                    root=root,
+                    helper=helper,
+                    defer=args.no_switch,
+                )
+            raise
         finally:
             if session_stopped and helper:
                 run_cmd([helper, "session-start"])
@@ -1460,7 +1483,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return args.func(args)
-    except RuntimeError as exc:
+    except (OSError, RuntimeError) as exc:
         say(str(exc))
         return 1
 
