@@ -1,9 +1,9 @@
 {
   "source": "iwd",
-  "version": "3.12-2+aurora1",
+  "version": "3.12-2+aurora2",
   "kind": "rebuild",
   "debian": {"source": "iwd", "version": "3.12-2", "snapshot": "20261223T205000Z"},
-  "changes": "Update to Debian 3.12-2. Debian now carries the bounds check for the FT sub-elements itself (CVE-2026-115699), which this package already had, so our copy of it is dropped.\nSupport OWE on FullMAC devices that offload it (NL80211_EXT_FEATURE_OWE_OFFLOAD), for the MacBook Neo's MediaTek MT7932.\nFix the four parser and buffer bugs from oss-security 2026/08/02 (rrm beacon report overflow, HE capabilities width set, mde_equal, FTE sub-element underflow), as alarm-aurora does.",
+  "changes": "Update to Debian 3.12-2. Debian now carries the bounds check for the FT sub-elements itself (CVE-2026-115699), which this package already had, so our copy of it is dropped.\nSupport OWE on FullMAC devices that offload it (NL80211_EXT_FEATURE_OWE_OFFLOAD), for the MacBook Neo's MediaTek MT7932.\nFix the four parser and buffer bugs from oss-security 2026/08/02 (rrm beacon report overflow, HE capabilities width set, mde_equal, FTE sub-element underflow), as alarm-aurora does.\nFinish a roam that the Wi-Fi firmware makes on an open or WPA1 network. iwd crashed there each time and the connection dropped (the same patch as alarm-aurora's 0103).",
   "alarm": ["iwd-aurora"],
   "notes": "alarm-aurora's 0001-use-network-group-for-unprivileged-access.diff is Arch's group convention; Debian keeps upstream's netdev group, so it is not carried."
 }

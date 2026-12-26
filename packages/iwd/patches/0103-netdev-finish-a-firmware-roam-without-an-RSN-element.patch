@@ -1,0 +1,58 @@
+From 904c58a72553725bbc351f5752ec823619009429 Mon Sep 17 00:00:00 2001
+From: kaczordodgers <336236323+kaczordodgers@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 14:11:41 +0100
+Subject: [PATCH] netdev: finish a firmware roam without an RSN element
+
+After CMD_ROAM, netdev_get_fw_scan_cb() hands bss->rsne to
+handshake_state_set_authenticator_ie(), which reads its length byte. An
+open network has no RSN element and a WPA1 one only has the WPA element,
+so bss->rsne is NULL there and iwd crashes on every roam.
+
+Use the WPA or OSEN element when there is no RSN element, in the order in
+which station_build_handshake_rsn() picks it, and none on an open
+network.
+
+An open network has no EAPoL state machine either, so nothing would
+report the roam as done and station would stay in fw-roaming. Finish it
+right away then, as netdev_connect_event() does for a first connection.
+That is the case with neither a state machine nor a supplicant IE: WPS has
+no supplicant IE, and after a failed 4-way handshake the state machine is
+gone.
+
+Signed-off-by: kaczordodgers <336236323+kaczordodgers@users.noreply.github.com>
+---
+ src/netdev.c | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/src/netdev.c b/src/netdev.c
+index 978973c..c097825 100644
+--- a/src/netdev.c
++++ b/src/netdev.c
+@@ -5323,6 +5323,7 @@ static bool netdev_get_fw_scan_cb(int err, struct l_queue *bss_list,
+ {
+ 	struct netdev *netdev = user_data;
+ 	struct scan_bss *bss = NULL;
++	const uint8_t *ap_ie;
+ 
+ 	/*
+ 	 * If we happened to be disconnected prior to  GET_SCAN coming back
+@@ -5350,9 +5351,14 @@ static bool netdev_get_fw_scan_cb(int err, struct l_queue *bss_list,
+ 
+ 	netdev->fw_roam_bss = bss;
+ 
+-	handshake_state_set_authenticator_ie(netdev->handshake, bss->rsne);
++	/* Same order as station_build_handshake_rsn(), an open BSS has none */
++	ap_ie = bss->rsne ?: bss->wpa ?: bss->osen;
++	if (ap_ie)
++		handshake_state_set_authenticator_ie(netdev->handshake, ap_ie);
+ 
+-	if (is_offload(netdev->handshake)) {
++	/* Without RSN, WPA or EAP there is no handshake to wait for either */
++	if (is_offload(netdev->handshake) ||
++			(!netdev->sm && !netdev->handshake->supplicant_ie)) {
+ 		netdev_connect_ok(netdev);
+ 		return false;
+ 	}
+-- 
+2.56.1
+

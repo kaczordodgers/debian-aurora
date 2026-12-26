@@ -5,7 +5,7 @@ Debian testing (forky) at snapshot `20261221T143900Z`.
 | alarm-aurora | Debian source | Kind | Version | Status |
 | --- | --- | --- | --- | --- |
 | networkmanager-aurora | network-manager | rebuild | 1.58.1-1+b1+aurora2 | built (emulated, nocheck) |
-| iwd-aurora | iwd | rebuild | 3.12-2+aurora1 | built (cross) |
+| iwd-aurora | iwd | rebuild | 3.12-2+aurora2 | built (cross) |
 | udisks2 | udisks2 | debian | 2.12.1-1 | debian (upstream f032f09cc760) |
 | docker | docker.io | rebuild | 28.5.2+dfsg4-5+aurora1 | built (emulated, nocheck) |
 | firefox | firefox | rebuild of unstable's 162.0-1 | 162.0-1+aurora1 | built (native arm64) |
@@ -58,6 +58,9 @@ to save emulation time; the native CI build runs the test suites.
   `0001`-`0004` (rrm beacon report overflow, HE capabilities width set,
   `mde_equal`, FTE sub-element underflow). Debian 3.12-1 carries none of the
   four (its series is only its three packaging patches), so they stay.
+- `0103-netdev-finish-a-firmware-roam-without-an-RSN-element.patch`, as in
+  alarm-aurora: iwd crashed on each roam by the Wi-Fi firmware on an open or
+  WPA1 network.
 - Not carried: `0001-use-network-group-for-unprivileged-access.diff`, Arch's
   `network` group. Debian keeps upstream's `netdev` group.
 - Not carried: Arch's configure options (`--enable-wired`, `--enable-ofono`,
